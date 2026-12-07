@@ -88,7 +88,7 @@ hosts() {
 
 # Bring the app up and wait for its server, judged by a fresh "server up" line in its log.
 launch_ok() {
-    local before; before=$(wc -l <"$APPLOG" 2>/dev/null || echo 0)
+    local before; before=$({ wc -l <"$APPLOG"; } 2>/dev/null || echo 0)
     open -g "$APP" 2>/dev/null || return 1
     for _ in $(seq 1 30); do
         sleep 2
@@ -200,7 +200,9 @@ if [[ "$lock_changed" == 1 || ! -x node_modules/.bin/electron-builder || ! -d no
     install_deps || fail "dependency install failed; see $BUILDLOG"
 fi
 log "Building (output: $BUILDLOG)…"
-build_app || fail "build failed; see $BUILDLOG"
+build_app; built=$?
+git checkout -q -- next-env.d.ts 2>/dev/null   # next build rewrites it every time
+(( built == 0 )) || fail "build failed; see $BUILDLOG"
 install_app "$was_running" || fail "install failed; see $BUILDLOG"
 
 git push --quiet --force-with-lease fork "$WORK_BRANCH" >>"$BUILDLOG" 2>&1 || log "push to fork failed (not fatal)"
