@@ -35,7 +35,7 @@ after(() => {
 	fs.rmSync(scratch, { recursive: true, force: true });
 });
 
-const { sendToUserTool } = await import("../src/agent/tools/send-to-user.ts");
+const { sendToUserTool, needsSendToUser } = await import("../src/agent/tools/send-to-user.ts");
 const { practiceTools } = await import("../src/agent/tools/practice.ts");
 const { NARRATION_BLOCK_REASON, NARRATION_GUARD_MAX_BLOCKS, SEND_TO_USER_DELIVERY_RULE } = await import("../src/agent/narration-guard.ts");
 const { bareQuestionTools, createProberAgent, createTeacherAgent, createPracticeAgent, composeInstructions } = await import("../src/agent/teacher-agent.ts");
@@ -547,4 +547,14 @@ describe("narration guard native flow (offline)", () => {
 			assert.deepEqual(prose(projectView(messages)), []);
 		});
 	}
+});
+
+describe("needsSendToUser", () => {
+	it("covers Claude anywhere and GPT/Codex on a custom endpoint, nothing else", () => {
+		assert.equal(needsSendToUser({ provider: "openrouter", id: "anthropic/claude-sonnet" }), true);
+		assert.equal(needsSendToUser({ provider: "custom", id: "gpt-6.2-sol" }), true);
+		assert.equal(needsSendToUser({ provider: "custom", id: "ag/gpt-6-luna" }), true);
+		assert.equal(needsSendToUser({ provider: "custom", id: "llama-4" }), false);
+		assert.equal(needsSendToUser({ provider: "openai", id: "gpt-6.2" }), false);
+	});
 });

@@ -1,14 +1,20 @@
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { SEND_TO_USER_TOOL } from "../../core/native-messages.ts";
+import { CUSTOM_PROVIDER } from "../../core/auth-keys.ts";
 import { CLAUDE_CODE_PROVIDER } from "../claude-code/constants.ts";
 import { serverExecute } from "../tool-execute.ts";
 
 /** Claude models get the output tool (their plain text may be summarized
  *  into thinking). Matches Claude across providers (including OpenRouter),
- *  not the API transport. The side-question agent uses this directly. */
+ *  not the API transport. The side-question agent uses this directly.
+ *  GPT/Codex models on a custom endpoint get it too: Chat Completions proxies
+ *  such as CLIProxyAPI route Codex "commentary" text (prose written before a
+ *  tool call) into reasoning_content, so it lands in collapsed thinking. */
 export function needsSendToUser(model: { provider: string; id: string }): boolean {
-	return model.provider === CLAUDE_CODE_PROVIDER || model.id.toLowerCase().includes("claude");
+	const id = model.id.toLowerCase();
+	if (model.provider === CLAUDE_CODE_PROVIDER || id.includes("claude")) return true;
+	return model.provider === CUSTOM_PROVIDER.id && /gpt|codex/.test(id);
 }
 
 /** One availability rule for the tool and its teacher-only delivery guard.

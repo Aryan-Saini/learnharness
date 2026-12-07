@@ -37,6 +37,8 @@ describe("narrationGuardApplies", () => {
 		["fixture", "CLAUDE-fixture", true],
 		["claude-code", "opus", true],
 		["openai", "gpt-4o-mini", false],
+		["custom", "gpt-6.2-sol", true],
+		["custom", "local-llama", false],
 		["anthropic", "opaque-alias", false],
 	] as const) {
 		it(`${provider}/${id}: shares the tool's gate, with teacher-only enforcement`, () => {
@@ -67,6 +69,16 @@ describe("isNarrationBlock", () => {
 			{ type: "text", thinkingSignature: sig("narration") },
 			{ type: "thinking", thinkingSignature: Buffer.from("x".repeat(60) + "narration").toString("base64") },
 		]) assert.equal(isNarrationBlock(block), false);
+	});
+});
+
+describe("isNarrationBlock: proxied Codex commentary", () => {
+	const rc = (text: string) => ({ type: "thinking", thinking: text, thinkingSignature: "reasoning_content" });
+	it("flags prose after the summary headings, not the headings alone", () => {
+		assert.equal(isNarrationBlock(rc("**Checking a counterexample**\n\n`{2, 9}` keeps what the next call needs, but the range alone loses information here.")), true);
+		assert.equal(isNarrationBlock(rc("You predicted `Step(6, 2)`. That's where `foldl` starts; `foldr` changes which end supplies the first element.")), true);
+		assert.equal(isNarrationBlock(rc("**Planning an unaided quiz**\n\n**Choosing a sum exercise**\n\n")), false);
+		assert.equal(isNarrationBlock(rc("**Checking arity first**\n\nShort note.")), false);
 	});
 });
 

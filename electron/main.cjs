@@ -543,6 +543,13 @@ function setupAutoUpdater() {
 		reportUpdateStatus("disabled");
 		return;
 	}
+	// Aryan's fork: an upstream release would replace this build and drop its
+	// patches, and it isn't signed with upstream's identity anyway.
+	if (app.getVersion().includes("-aryan")) {
+		log("auto-update: fork build — updater disabled");
+		reportUpdateStatus("disabled");
+		return;
+	}
 	try {
 		autoUpdater = require("electron-updater").autoUpdater;
 	} catch (err) {

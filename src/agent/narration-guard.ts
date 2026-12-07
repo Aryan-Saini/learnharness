@@ -31,8 +31,19 @@ export function narrationGuardApplies(
 	return kind === "teacher" && sendToUserApplies(kind, model, toolsOverridden);
 }
 
-export function isNarrationBlock(block: { type: string; thinkingSignature?: string }): boolean {
+/** Chat Completions proxies (CLIProxyAPI) put Codex "commentary" prose into
+ *  reasoning_content. Real reasoning summaries there are bold headings only;
+ *  a paragraph after them is learner-facing text that never reached the UI. */
+const REASONING_CONTENT_SIGNATURE = "reasoning_content";
+const COMMENTARY_MIN_CHARS = 80;
+function isProxiedCommentary(block: { thinking?: string }): boolean {
+	const prose = (block.thinking ?? "").replace(/^(\s*\*\*[^*\n]+\*\*\s*)+/, "").trim();
+	return prose.length >= COMMENTARY_MIN_CHARS;
+}
+
+export function isNarrationBlock(block: { type: string; thinkingSignature?: string; thinking?: string }): boolean {
 	if (block.type !== "thinking" || typeof block.thinkingSignature !== "string") return false;
+	if (block.thinkingSignature === REASONING_CONTENT_SIGNATURE) return isProxiedCommentary(block);
 	try {
 		return Buffer.from(block.thinkingSignature, "base64").subarray(0, 60).includes("narration");
 	} catch {
