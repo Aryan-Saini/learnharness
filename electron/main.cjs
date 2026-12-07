@@ -473,6 +473,7 @@ const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
  * and before-quit alone would race the swap. */
 const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 let autoUpdater = null; // electron-updater's, packaged builds only
+const FORK_BUILD = true; // Aryan's fork (Aryan-Saini/learnharness, branch aryan): no upstream auto-update
 // Observational only: this snapshot NEVER gates a check, download or install.
 // The revision lets late subscribers reject an older in-flight IPC snapshot.
 let updateState = { status: "idle", version: null, revision: 0 };
@@ -545,7 +546,7 @@ function setupAutoUpdater() {
 	}
 	// Aryan's fork: an upstream release would replace this build and drop its
 	// patches, and it isn't signed with upstream's identity anyway.
-	if (app.getVersion().includes("-aryan")) {
+	if (FORK_BUILD) {
 		log("auto-update: fork build — updater disabled");
 		reportUpdateStatus("disabled");
 		return;
