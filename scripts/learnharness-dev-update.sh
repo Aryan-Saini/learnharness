@@ -2,8 +2,9 @@
 #
 # learnharness-dev-update.sh — pull upstream LearnHarness into Aryan's fork, rebuild, reinstall.
 #
-# Same flow as vorssaint-dev-update: auto-commit tracked local work -> fast-forward the
-# `main` mirror -> rebase `my-changes` onto it (headless Claude resolves conflicts, aborts
+# Same flow as vorssaint-dev-update: auto-commit tracked local work -> check Aryan's upstream
+# PRs (learnharness-dev-prs.sh) -> fast-forward the `main` mirror -> rebase `my-changes` onto
+# it, dropping PR commits upstream merged (headless Claude resolves conflicts, aborts
 # safely if it can't) -> verify the fork's patches survived -> hold new outbound hosts for
 # review -> build -> swap /Applications/LearnHarness Dev.app (old copy kept, rolled back if
 # its server never starts) -> push the branch to the fork.
@@ -78,7 +79,10 @@ REASONING_CONTENT_SIGNATURE commentary check in src/agent/narration-guard.ts; in
 PRODUCT_NAME \"LearnHarness Dev\" and the FORK_BUILD constant that skips the auto-updater; in \
 electron-builder.yml the LearnHarness Dev productName, the .dev appId, mac icon build/icon-dev.icns and \
 notarize false; scripts/after-pack.cjs copying build/icon-dev.icns; this script; and their tests. \
-Otherwise take upstream's code. For each step: edit the files to a correct merge, git add them, \
+Otherwise take upstream's code. Commits whose subject ends in '(PR <number>)' are Aryan's upstream PRs \
+cherry-picked early: if upstream already contains that feature, even edited by reviewers, keep upstream's \
+version and git rebase --skip the commit. Their status on GitHub (sha, PR, state, newest feedback): \
+${PR_STATUS:-unknown}. Keep OPEN and CLOSED ones, adapting them to upstream's current code. For each step: edit the files to a correct merge, git add them, \
 git rebase --continue. Never git rebase --abort, never push. Finish with no rebase in progress." \
         --dangerously-skip-permissions ) || true
     ! rebase_in_progress && [[ -z "$(git diff --name-only --diff-filter=U)" ]]
@@ -166,7 +170,19 @@ fi
 
 git fetch --quiet --force --tags origin || fail "git fetch failed (network?)"
 behind=$(git rev-list --count "${MIRROR_BRANCH}..origin/${MIRROR_BRANCH}" 2>/dev/null || echo 0)
-if [[ "$behind" == 0 && "$FORCE" == 0 && -d "$APP" ]]; then
+
+# What happened to each upstream PR the fork carries ("(PR <n>)" commits). Merged ones are
+# upstream now, so their fork copies are dropped instead of left for the rebase to trip over.
+PR_STATUS="$(scripts/learnharness-dev-prs.sh --notify)"
+while IFS=$'\t' read -r _ n state note; do
+    [[ -n "${n:-}" ]] && log "PR $n: $state${note:+ (latest: ${note#* })}"
+done <<< "$PR_STATUS"
+merged="$(awk -F'\t' '$3 == "MERGED" { print $1 }' <<< "$PR_STATUS")"
+merged_prs="$(awk -F'\t' '$3 == "MERGED" { printf "%s#%s", sep, $2; sep = ", " }' <<< "$PR_STATUS")"
+
+# A deferred or failed run has already rebased, so "nothing upstream" alone isn't "installed".
+installed="$(cat "$STATE/installed" 2>/dev/null)"
+if [[ "$behind" == 0 && -z "$merged" && "$FORCE" == 0 && -d "$APP" && "$installed" == "$(git rev-parse HEAD)" ]]; then
     echo "LearnHarness Dev is up to date ($(app_ver), +0 upstream)"; exit 0
 fi
 
@@ -183,7 +199,17 @@ if [[ "$behind" != 0 ]]; then
         fi
     fi
     git fetch --quiet origin "${MIRROR_BRANCH}:${MIRROR_BRANCH}" || fail "$MIRROR_BRANCH could not fast-forward"
-    if ! git rebase -q "$MIRROR_BRANCH"; then
+fi
+if [[ "$behind" != 0 || -n "$merged" ]]; then
+    # Turn each merged PR's pick into a drop. The todo abbreviates to at least 7 characters.
+    drop_merged="$(mktemp)"; trap 'rm -f "$drop_merged"' EXIT
+    {
+        echo '#!/bin/sh'
+        for sha in $merged; do echo "sed -i '' -E 's/^pick ${sha:0:7}[0-9a-f]* /drop ${sha:0:7} /' \"\$1\""; done
+    } > "$drop_merged"
+    chmod +x "$drop_merged"
+    [[ -n "$merged" ]] && log "Dropping merged PR commit(s): $merged_prs"
+    if ! GIT_SEQUENCE_EDITOR="$drop_merged" git rebase -q -i "$MIRROR_BRANCH"; then
         notify "LearnHarness Dev update: resolving conflicts" "Rebase hit conflicts, launching Claude…"
         resolve_rebase_with_claude || { git rebase --abort >/dev/null 2>&1; fail "rebase conflict not resolved, aborted; branch untouched"; }
     fi
@@ -213,6 +239,8 @@ git checkout -q -- next-env.d.ts 2>/dev/null   # next build rewrites it every ti
 (( built == 0 )) || fail "build failed; see $BUILDLOG"
 install_app "$was_running" || fail "install failed; see $BUILDLOG"
 
+git rev-parse HEAD >"$STATE/installed"
+rm -f /tmp/learnharness-dev-update-available
 git push --quiet --force-with-lease fork "$WORK_BRANCH" >>"$BUILDLOG" 2>&1 || log "push to fork failed (not fatal)"
-notify "LearnHarness Dev updated" "$(app_ver), +$behind upstream, rebuilt and reinstalled."
+notify "LearnHarness Dev updated" "$(app_ver), +$behind upstream, rebuilt and reinstalled.${merged_prs:+ Dropped merged $merged_prs.}"
 echo "LearnHarness Dev $(app_ver) installed (+$behind upstream, $(git rev-parse --short HEAD))"
