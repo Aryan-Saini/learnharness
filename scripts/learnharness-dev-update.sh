@@ -11,12 +11,15 @@
 #   learnharness-dev-update            # only rebuilds when upstream moved
 #   learnharness-dev-update --force    # rebuild anyway
 #   learnharness-dev-update --approve  # accept the new outbound hosts it held, then build
+#   learnharness-dev-update --now      # rebuild and swap even while the app is in use
 #
 # The Dev app is com.learnharness.LearnHarness.dev with its own data in
 # ~/Library/Application Support/LearnHarness Dev, signed with Aryan's Apple Development
 # identity, never self-updating. Exit 3 = REVIEW (new hosts held). Fork patches:
 #   - GPT/Codex on the custom endpoint deliver prose via send_to_user (CLIProxyAPI files
 #     Codex commentary as reasoning_content, which rendered as collapsed thinking)
+#   - show_image takes a PDF page (rendered locally, instant), and the teacher must show a
+#     slide before talking about it
 #   - "LearnHarness Dev" name, bundle id, DEV icon, FORK_BUILD (no upstream auto-update)
 set -uo pipefail
 
@@ -33,8 +36,9 @@ STATE="$HOME/.local/state/learnharness-dev-update"
 # Apple Development: Aryan Saini (D949RXKYAM), pinned by hash like Vorssaint DEV.
 SIGN_HASH=BD77994E73F3EFFE094B181DC4302AF23AF5D6AD
 SIGN_NAME="Aryan Saini (D949RXKYAM)"
-FORCE=0; APPROVE=0
-for a in "$@"; do case "$a" in --force) FORCE=1 ;; --approve) APPROVE=1; FORCE=1 ;; esac; done
+FORCE=0; APPROVE=0; NOW=0
+# --now: install even if the app is open and the Mac in use (Aryan asked for the build).
+for a in "$@"; do case "$a" in --force) FORCE=1 ;; --approve) APPROVE=1; FORCE=1 ;; --now) NOW=1; FORCE=1 ;; esac; done
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 export GIT_EDITOR=true
 mkdir -p "$CACHE" "$STATE"
@@ -53,6 +57,8 @@ app_ver() { defaults read "$APP/Contents/Info" CFBundleShortVersionString 2>/dev
 patches_intact() {
     grep -q 'CUSTOM_PROVIDER.id && /gpt|codex/' src/agent/tools/send-to-user.ts \
     && grep -q 'REASONING_CONTENT_SIGNATURE' src/agent/narration-guard.ts \
+    && grep -q 'loadShown(path, page, signal)' src/agent/tools/show-image.ts \
+    && grep -q "Never talk about a slide" src/agent/prompts/teacher/55-images.md \
     && grep -q 'const PRODUCT_NAME = "LearnHarness Dev"' electron/main.cjs \
     && grep -q 'if (FORK_BUILD)' electron/main.cjs \
     && grep -q 'productName: LearnHarness Dev' electron-builder.yml \
@@ -189,7 +195,7 @@ was_running=0
 if running; then
     idle=$(ioreg -c IOHIDSystem | awk -F'= ' '/HIDIdleTime/{print int($2/1e9); exit}')
     # Quitting mid-lesson drops an unsent answer, so wait for an idle Mac.
-    (( idle < 600 )) && { echo "DEFERRED: LearnHarness Dev is open and the Mac is in use (+$behind upstream)"; exit 0; }
+    (( idle < 600 && NOW == 0 )) && { echo "DEFERRED: LearnHarness Dev is open and the Mac is in use (+$behind upstream)"; exit 0; }
     was_running=1
 fi
 

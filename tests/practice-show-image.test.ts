@@ -129,3 +129,44 @@ describe("practice show_image tool", () => {
 		assert.match(practiceDesc, /use read to look at it/);
 	});
 });
+
+/** A valid two-page PDF, ASCII-only so string offsets are byte offsets. */
+function twoPagePdf(): Uint8Array {
+	const objects = [
+		"",
+		"<</Type/Catalog/Pages 2 0 R>>",
+		"<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>",
+		"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>",
+		"<</Type/Page/Parent 2 0 R/MediaBox[0 0 792 612]>>",
+	];
+	let pdf = "%PDF-1.4\n";
+	const offsets: number[] = [];
+	for (let id = 1; id < objects.length; id++) {
+		offsets[id] = pdf.length;
+		pdf += `${id} 0 obj\n${objects[id]}\nendobj\n`;
+	}
+	const xref = pdf.length;
+	pdf += `xref\n0 ${objects.length}\n0000000000 65535 f \n`;
+	for (let id = 1; id < objects.length; id++) pdf += `${String(offsets[id]!).padStart(10, "0")} 00000 n \n`;
+	pdf += `trailer\n<</Size ${objects.length}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`;
+	return new TextEncoder().encode(pdf);
+}
+
+describe("show_image with a PDF page (fork)", () => {
+	it("renders the page locally and stores it like an image; a PDF without page is refused", async () => {
+		const pdfPath = path.join(allowedDir, "slides.pdf");
+		await fs.writeFile(pdfPath, twoPagePdf());
+		const saved = new Map<string, ImageSnapshot>();
+		const tool = createShowImageTool({ chatId: "teach_1", chatStore: { saveImageSnapshot: (_c, id, snap) => void saved.set(id, snap) } });
+
+		const result = await tool.execute!("call_pdf", { path: pdfPath, page: 2, caption: "Slide 2" });
+		const details = result.details as ShowImageDetails;
+		assert.ok(details.width > details.height, "page 2 is landscape");
+		assert.equal(details.caption, "Slide 2");
+		assert.ok(saved.has(details.snapshotId));
+		assert.match(result.content.map((c) => ("text" in c ? c.text : "")).join(""), /page 2/);
+
+		await assert.rejects(() => tool.execute!("call_nopage", { path: pdfPath }), /needs `page`/);
+		await assert.rejects(() => tool.execute!("call_badpage", { path: pdfPath, page: 9 }), /page 9 does not exist/);
+	});
+});

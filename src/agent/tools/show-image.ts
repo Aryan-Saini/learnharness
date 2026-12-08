@@ -1,7 +1,8 @@
 import { Type } from "typebox";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { serverExecute, type ImageFileResult } from "../tool-execute.ts";
-import { loadLearnerImage } from "./learner-image.ts";
+import { loadLearnerImage, type LearnerImage } from "./learner-image.ts";
+import { loadPdfFigureSource } from "./pdf-figure.ts";
 import type { ShowImageDetails } from "../../core/contracts.ts";
 import type { ChatStore } from "../../core/ports.ts";
 
@@ -17,9 +18,22 @@ import type { ChatStore } from "../../core/ports.ts";
  */
 
 const showImageInput = Type.Object({
-	path: Type.String({ minLength: 1, description: "Path to the learner's image file (relative or absolute)" }),
+	path: Type.String({ minLength: 1, description: "Path to the learner's image file or PDF (relative or absolute)" }),
+	page: Type.Optional(Type.Integer({ minimum: 1, description: "For a PDF: the 1-based page to show, rendered whole" })),
 	caption: Type.Optional(Type.String({ description: "One short line shown under the image" })),
 });
+
+/** Fork: a PDF page renders locally (no model), so a slide shows as fast as a picture. */
+async function loadShown(path: string, page: number | undefined, signal?: AbortSignal): Promise<LearnerImage> {
+	if (!/\.pdf$/i.test(path)) return loadLearnerImage(path, signal);
+	if (page === undefined) throw new Error("A PDF needs `page`: the 1-based page number to show.");
+	const source = await loadPdfFigureSource(path, page, signal);
+	try {
+		return source.pageImage;
+	} finally {
+		await source.close();
+	}
+}
 
 export function createShowImageTool(ctx: { chatId: string; chatStore: Pick<ChatStore, "saveImageSnapshot">; canAnnotate?: boolean }): AgentTool<typeof showImageInput> {
 	const canAnnotate = ctx.canAnnotate ?? true;
@@ -27,15 +41,15 @@ export function createShowImageTool(ctx: { chatId: string; chatStore: Pick<ChatS
 		name: "show_image",
 		label: "show_image",
 		description:
-			"Show one of the learner's image files (jpg, png, gif, webp, bmp) in the lesson as-is, with an optional caption. " +
-			"Instant. The result only confirms what was shown — the image is not sent back to you; use read to look at it. " +
+			"Show one of the learner's image files (jpg, png, gif, webp, bmp), or one whole page of their PDF (pass `page`), in the lesson as-is, with an optional caption. " +
+			"Instant: use it to put a slide in front of the learner before you talk about it. The result only confirms what was shown — the image is not sent back to you; use read to look at it. " +
 			(canAnnotate
 				? "To draw marks on the image, call visual with its path instead. Visual results display automatically: do not repeat a newly delivered result. "
 				: "") +
 			"Show a picture again only when resurfacing it meaningfully helps the current explanation. Local paths follow File access settings; use ls to discover allowed folders.",
 		parameters: showImageInput,
-		execute: serverExecute("show_image", showImageInput, async ({ path, caption }, { signal }): Promise<ImageFileResult> => {
-			const image = await loadLearnerImage(path, signal);
+		execute: serverExecute("show_image", showImageInput, async ({ path, page, caption }, { signal }): Promise<ImageFileResult> => {
+			const image = await loadShown(path, page, signal);
 			ctx.chatStore.saveImageSnapshot(ctx.chatId, image.snapshotId, image);
 			const trimmed = caption?.trim();
 			const details: ShowImageDetails = {
@@ -46,7 +60,8 @@ export function createShowImageTool(ctx: { chatId: string; chatStore: Pick<ChatS
 				width: image.width,
 				height: image.height,
 			};
-			return { text: `Shown to the learner: ${image.path} (${image.width}×${image.height}).`, details };
+			const where = page !== undefined && /\.pdf$/i.test(path) ? ` page ${page}` : "";
+			return { text: `Shown to the learner: ${image.path}${where} (${image.width}×${image.height}).`, details };
 		}),
 	};
 }
