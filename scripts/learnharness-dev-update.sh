@@ -138,6 +138,8 @@ install_app() {
     rm -rf "$CACHE/prev.app"
     [[ -d "$APP" ]] && { mv "$APP" "$CACHE/prev.app" || return 1; }
     ditto "$built" "$APP" || { rm -rf "$APP"; [[ -d "$CACHE/prev.app" ]] && mv "$CACHE/prev.app" "$APP"; return 1; }
+    # Spotlight indexes the build output as a second "LearnHarness Dev"; only /Applications should have one.
+    rm -rf "$REPO/dist"
     if ! launch_ok; then
         osascript -e "quit app \"$NAME\"" >/dev/null 2>&1; sleep 3
         rm -rf "$APP"; [[ -d "$CACHE/prev.app" ]] && mv "$CACHE/prev.app" "$APP"
